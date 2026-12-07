@@ -62,7 +62,7 @@ reference/ancien_groupe/   code d'origine, ne pas modifier
 
 | Étape | Statut |
 |---|---|
-| 1. Corriger l'ancien CNN | à faire |
+| 1. Corriger l'ancien CNN | audit fait (docs/erreurs_ancien_cnn.md), corrections à coder |
 | 2. Données d'entraînement | à faire |
 | 3. Test terrain | à faire |
 | 4. Performances sur le Pi | à faire |

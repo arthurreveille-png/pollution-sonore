@@ -1,57 +1,232 @@
-# Erreurs suspectées dans l'ancien CNN (étape 1)
+# Audit de l'ancien CNN (étape 1)
 
-**Statut : liste préliminaire, à confirmer.** Elle vient d'une première lecture du code de
-`reference/ancien_groupe/`. Chaque point doit être vérifié (preuve dans le code ou sur les données),
-puis classé : confirmé, infirmé ou sans impact. Seules les erreurs confirmées seront corrigées.
+**Objet.** Recenser les erreurs du code de l'ancien groupe (`reference/ancien_groupe/`, notebooks 01 à 06)
+avant de le ré-entraîner. On corrige les erreurs ; on n'ajoute aucune fonctionnalité.
 
-Légende de l'impact estimé : **élevé** (fausse les résultats), **moyen** (dégrade le modèle),
-**faible** (incohérence, documentation).
+**Méthode.** Lecture complète du code, et croisement avec les **sorties d'origine** des notebooks
+(comptages, formats, journaux d'entraînement), qui permettent de chiffrer certaines erreurs sans avoir
+les données. Les points qui ne peuvent être vérifiés qu'avec les fichiers audio sont marqués
+« à vérifier (étape 2) ».
 
-## A. Découpage des données (fuite entre entraînement et test)
+**Statuts.** ✅ confirmé · 🔍 à vérifier sur les données · ❌ infirmé · 📝 erreur de documentation seulement
 
-| # | Constat | Où | Impact |
+**Impact.** **Élevé** : fausse les résultats annoncés. **Moyen** : dégrade le modèle ou son usage.
+**Faible** : incohérence sans effet sur le modèle.
+
+---
+
+## Synthèse
+
+| # | Erreur | Statut | Impact |
 |---|---|---|---|
-| A1 | Le découpage se fait par `file_id` = nom du fichier. Dans IDMT-Traffic, un même passage est enregistré par deux paires de micros (fichiers `_SE_CH34` et `_ME_CH12`) : ils ont deux `file_id` différents et peuvent tomber l'un en entraînement, l'autre en test. | NB 02 §2a, NB 04 §2 | élevé |
-| A2 | UrbanSound8K : chaque extrait (« slice ») a son propre `file_id`, mais plusieurs extraits viennent du même enregistrement Freesound (même `fsID`). Ils peuvent être répartis entre entraînement et test. | NB 02 §2d, NB 04 §2 | élevé |
-| A3 | `us8k_filtered` est déjà découpé en train/val/test, mais ce découpage est ignoré : tout est fusionné, puis redécoupé au hasard en NB 04. | NB 02 §2d, NB 04 | moyen |
-| A4 | Conséquence de A1 et A2 : le score annoncé (89,8 % sur le test) est probablement surestimé. À recalculer avec un découpage propre. | NB 05 §7 | élevé |
+| A1 | Fuite IDMT : chaque passage existe en deux fichiers (deux micros), répartis au hasard | ✅ | **élevé** |
+| A2 | Fuite UrbanSound8K : extraits d'un même enregistrement répartis au hasard | ✅ | **élevé** |
+| A3 | Fuite des fonds sonores : fenêtres de 2 s voisines d'un même enregistrement séparées | ✅ | moyen |
+| A4 | Le découpage d'UrbanSound8K fourni est ignoré | ✅ | faible (résolu par A2) |
+| A5 | Mêmes sites d'enregistrement en entraînement et en test | ✅ | moyen (interprétation) |
+| A6 | Le score de 89,8 % est mesuré sur un test qui fuit | ✅ | **élevé** |
+| B1 | « Fenêtre glissante » sur les fonds Melaudis | 📝 | faible |
+| B2 | Étiquette des fichiers Melaudis à plusieurs véhicules | ✅ | moyen |
+| B3 | Vélos (et « sans véhicule ») étiquetés fond sonore | ✅ | faible (choix à acter) |
+| B4 | La longueur du silence ajouté trahit la base d'origine (raccourci) | ✅ | **élevé** |
+| B5 | Formats audio vérifiés sur 30 fichiers seulement par base | ✅ | 🔍 étape 2 |
+| B6 | Passage stéréo → mono par moyenne des deux canaux | 🔍 | à mesurer |
+| C1 | Normalisation case par case au lieu de bande par bande | ✅ | moyen |
+| C2 | PCEN calculé mais jamais utilisé | ✅ | faible |
+| D1 | Checkpoint choisi sur `val_acc`, arrêt anticipé sur `val_loss` | ✅ | faible |
+| D2 | Le notebook 06 charge probablement un **autre modèle** que celui évalué | ✅ | **élevé** |
+| D3 | Résumé d'entraînement lu dans le journal d'une autre exécution | ✅ | moyen |
+| D4 | README en désaccord avec le code | 📝 | faible |
+| E1 | Fenêtres de 1 s complétées à droite, pas centrées comme à l'entraînement | ✅ | moyen |
+| E2 | Augmentation à l'inférence jamais validée | ✅ | moyen |
+| E3 | Seuils de confiance réglés à la main | ✅ | moyen |
+| E4 | Classe Tram entraînée puis masquée | ✅ | faible (choix à acter) |
+| E5 | `strict=False` au chargement du modèle | ✅ | moyen |
+| E6 | Niveaux en dBFS présentés comme des niveaux sonores | ✅ | faible |
+| E7 | Heure des fichiers juste après minuit | 🔍 | faible |
 
-## B. Préparation des segments
+---
 
-| # | Constat | Où | Impact |
-|---|---|---|---|
-| B1 | Le README et l'en-tête du NB 02 annoncent un découpage des longs fonds sonores Melaudis par fenêtre glissante, mais le code n'en garde que **les 5 s centrales** (`center_pad_or_trim`). Le reste des enregistrements est perdu. | NB 02 §3 | moyen |
-| B2 | Fichiers Melaudis à plusieurs véhicules (ex. `2V-TramCar`) : la classe retenue est la première trouvée dans l'ordre `Truck, Tram, Car, Bus, MC…`, et non le véhicule dominant. Étiquettes bruitées. | NB 02 §2c | moyen |
-| B3 | Les vélos (`Bic`) de Melaudis sont étiquetés « fond sonore » (BG). Choix discutable, à décider explicitement. | NB 02 §2c | faible |
-| B4 | Les événements courts (~2 s) sont complétés à 5 s par du **silence numérique parfait** (zéros). Sur le terrain, ce silence n'existe jamais : écart de domaine, le modèle peut apprendre « bords silencieux = événement ». | NB 02 §1 | moyen |
-| B5 | Formats audio hétérogènes (fréquence, canaux, profondeur) non audités ; conversion mono par moyenne des canaux sans vérification. | NB 01, NB 02 | à vérifier (étape 2) |
+## A. Découpage entraînement / validation / test
 
-## C. Caractéristiques et normalisation
+Le notebook 04 découpe par `file_id` (70/15/15, stratifié par classe et par base). Or `file_id` est
+simplement **le nom du fichier** (`wav.stem`, NB 02). La sortie du NB 04 le montre :
+`Total clips : 8125 / Unique file_ids : 8125`. Le découpage « par fichier » est donc en réalité un
+**découpage clip par clip**, et l'assertion « No file-level leakage » ne vérifie rien.
 
-| # | Constat | Où | Impact |
-|---|---|---|---|
-| C1 | La normalisation (moyenne, écart-type) est calculée **par case** (64 bandes × 216 trames) et non par bande de fréquence. Le modèle dépend alors de la position de l'événement dans le temps, et les zones de padding (variance quasi nulle) peuvent être amplifiées. | NB 04 §3 | moyen |
-| C2 | Le PCEN est calculé (temps et disque) mais n'est jamais utilisé. | NB 03 | faible |
+### A1. IDMT-Traffic : chaque passage existe en deux exemplaires ✅ — élevé
+- **Constat.** IDMT enregistre chaque passage simultanément avec deux paires de micros : un micro de
+  mesure (`_SE_CH34`) et un micro MEMS (`_ME_CH12`). Les deux fichiers ont des noms différents, donc
+  deux `file_id`, et peuvent tomber l'un en entraînement, l'autre en test.
+- **Preuve.** Sortie NB 01 : 17 506 fichiers, dont 9 362 véhicules ≈ 2 × 4 681 passages. Dans le jeu
+  plafonné, **tous** les deux-roues (430) et **tous** les bus (106) d'IDMT sont gardés, donc les deux
+  jumeaux de chaque passage sont présents. Avec un tirage 70/15/15, un clip de test a environ 70 % de
+  chances d'avoir son jumeau en entraînement.
+- **Effet visible.** Deux-roues reconnus à 93 % au test, alors que c'est l'une des classes les plus
+  rares : cohérent avec un modèle qui reconnaît des passages déjà vus.
+- **Correction.** Identifiant d'enregistrement = nom IDMT sans la partie micro/canal
+  (`_ME_CH12`, `_SE_CH34`), et découpage par cet identifiant.
 
-## D. Entraînement et évaluation
+### A2. UrbanSound8K : extraits d'un même enregistrement ✅ — élevé
+- **Constat.** Les fichiers UrbanSound8K s'appellent `fsID-classID-occurrenceID-sliceID`
+  (ex. `72567-1-4-1`) : plusieurs extraits viennent du même enregistrement Freesound (même `fsID`).
+  Chacun a son propre `file_id`.
+- **Preuve.** Code NB 02 §2d (`file_id = wav.stem`) et sortie NB 02 (`file_id = 72567-1-4-1`).
+- **Correction.** Identifiant d'enregistrement = `fsID`.
 
-| # | Constat | Où | Impact |
-|---|---|---|---|
-| D1 | L'arrêt anticipé surveille `val_loss`, mais le checkpoint conservé est choisi sur `val_acc` : le modèle sauvegardé n'est pas forcément celui de la meilleure perte. | NB 05 §5 | faible |
-| D2 | Noms de checkpoint incohérents : `logmel_best-v1.ckpt` (README), `logmel_best.ckpt` (NB 06, 08), `logmel_best-v3.ckpt` (sortie du NB 05). | README, NB 05, 06, 08 | faible |
-| D3 | Le README annonce environ 2 M de paramètres, une fenêtre de 2 s avec un pas de 0,5 s et `n_fft = 2048` ; le code utilise 768 k paramètres, une fenêtre de 5 s avec un pas de 1 s et `n_fft = 1024`. | README | faible |
+### A3. Fonds sonores : fenêtres voisines d'un même enregistrement ✅ — moyen
+- **Constat.** Les 5 792 fonds Melaudis sont des fenêtres de **2,0 s exactement** découpées dans des
+  enregistrements continus (`BG_Fitzroy1_2024-02-09_13-0-4…`), de même que les 8 144 fonds IDMT. Deux
+  fenêtres consécutives d'un même enregistrement peuvent être séparées entre entraînement et test.
+- **Preuve.** Sortie NB 01 (durées toutes à 2,0 s, noms horodatés).
+- **Correction.** Regrouper par enregistrement d'origine (site + date + heure pour Melaudis ; date,
+  lieu et micro retirés pour IDMT). La clé exacte sera fixée en étape 2 sur les noms réels.
+
+### A4. Le découpage UrbanSound8K fourni est ignoré ✅ — faible
+- **Constat.** `us8k_filtered` est déjà rangé en `train/val/test`, mais NB 02 fusionne tout et NB 04
+  redécoupe au hasard. On ignore d'ailleurs comment ce découpage avait été fait.
+- **Correction.** Résolu par A2 : on refait nous-mêmes un découpage par `fsID`.
+
+### A5. Mêmes sites en entraînement et en test ✅ — moyen (interprétation)
+- **Constat.** Les vingt sites Melaudis et les lieux IDMT sont présents dans les trois parties. Le
+  test mesure donc la performance **sur des sites déjà entendus**. Le NB 01 annonçait que la colonne
+  `location` servirait au découpage, mais elle n'est jamais utilisée.
+- **Correction.** À décider : découper par enregistrement (A1 à A3) ou, plus strict, par site.
+
+### A6. Le score de 89,8 % n'est pas fiable ✅ — élevé
+Conséquence de A1 à A3 : le score doit être recalculé avec un découpage propre.
+
+---
+
+## B. Préparation des segments (NB 01, NB 02)
+
+### B1. « Fenêtre glissante » sur les fonds Melaudis 📝 — faible
+Le README et l'en-tête du NB 02 parlent de longs enregistrements découpés par fenêtre glissante. En
+réalité, les fonds Melaudis sont **déjà** des fichiers de 2 s (sortie NB 01), et le code se contente de
+les compléter à 5 s. Le code est correct ; seule la documentation est fausse.
+
+### B2. Fichiers Melaudis à plusieurs véhicules ✅ — moyen
+- **Constat.** Le nom indique le nombre et le type de véhicules (`1V-Car`, `2V-CarTruck`…). Pour
+  plusieurs véhicules, `parse_melaudis_label` garde le type qui apparaît **en premier** dans le nom
+  (`2V-CarTruck` → Car, `2V-TruckCar` → Truck), et non le véhicule le plus bruyant. Le commentaire
+  « longest first » ne correspond pas au code.
+- **Correction.** À décider : ne garder que les fichiers à un seul véhicule (`1V-`), ou une règle
+  explicite. Le nombre de fichiers concernés sera compté en étape 2.
+
+### B3. Vélos et « sans véhicule » → fond sonore ✅ — faible
+`Bic` (vélo) et `NoV` (aucun véhicule) deviennent BG (222 clips). Raisonnable pour `NoV` ; pour les
+vélos, c'est un choix à acter : un vélo n'est pas du bruit motorisé, mais ce n'est pas du « fond ».
+
+### B4. Le silence ajouté trahit la base d'origine ✅ — élevé
+- **Constat.** Chaque clip est complété à 5 s par du **silence numérique** (des zéros), centré. Or :
+  - IDMT et Melaudis (BG, MC, Car, Bus, Truck, Tram) durent **2,0 s** : 3 s de silence ;
+  - UrbanSound8K (Horn, Dog, Construction, Siren) dure **3,8 s en moyenne** : environ 1 s de silence.
+  
+  La **largeur du silence suffit donc à séparer les deux familles de classes**, sans écouter le son :
+  le modèle peut apprendre ce raccourci.
+- **Preuve.** Durées en sortie du NB 01 ; statistiques de normalisation du NB 04 (moyenne minimale de
+  −79,5 dB, c'est-à-dire les bords quasi toujours silencieux).
+- **Conséquence sur le terrain.** Le NB 06 classe les 2 s les plus fortes, centrées dans du silence :
+  tous les sons y ressemblent à des clips IDMT/Melaudis. Klaxons et sirènes y sont donc défavorisés, ce
+  qui explique sans doute les rustines ajoutées pour ces deux classes (E1 à E3).
+- **Correction.** À décider (voir questions) : donner à **tous** les clips le même format, de
+  préférence celui utilisé à l'inférence (les 2 s les plus fortes, centrées).
+
+### B5. Formats audio vérifiés sur un échantillon non représentatif ✅ — à traiter en étape 2
+Le NB 01 ne sonde que les **30 premiers fichiers** de chaque base (`file_list[:n]`, ni tous, ni tirés
+au hasard). Même ainsi, UrbanSound8K présente déjà deux fréquences (48 et 44,1 kHz), et cette base est
+connue pour être hétérogène (fréquences, profondeurs de 8 à 32 bits, mono et stéréo). Audit complet en
+étape 2.
+
+### B6. Stéréo → mono par moyenne 🔍
+IDMT et Melaudis sont en stéréo (deux micros). Moyenner deux micros espacés peut créer des
+annulations à certaines fréquences (filtre en peigne). À mesurer en étape 2 (corrélation entre
+canaux) ; si besoin, garder un seul canal.
+
+---
+
+## C. Caractéristiques et normalisation (NB 03, NB 04)
+
+### C1. Normalisation case par case ✅ — moyen
+- **Constat.** Moyenne et écart-type sont calculés pour chacune des 64 × 216 cases du spectrogramme,
+  au lieu d'une valeur par bande de fréquence. La normalisation dépend alors de la position dans le
+  temps : elle encode « où est d'habitude le silence » (voir B4).
+- **Correction.** Une moyenne et un écart-type par bande mel (64 valeurs), calculés sur l'entraînement.
+
+### C2. PCEN inutilisé ✅ — faible
+450 Mo de fichiers et autant de temps de calcul pour une représentation jamais utilisée.
+**Correction** : ne plus la calculer (elle pourra revenir plus tard, comme ajout).
+
+---
+
+## D. Entraînement et suivi (NB 05)
+
+### D1. Deux critères différents ✅ — faible
+L'arrêt anticipé surveille `val_loss`, mais le checkpoint gardé est celui du meilleur `val_acc`.
+**Correction** : un seul critère, `val_loss`.
+
+### D2. Le NB 06 analyse probablement un autre modèle ✅ — élevé
+- **Constat.** Le dossier `checkpoints/` n'était pas vide (avertissement en sortie du NB 05) : le modèle
+  évalué a été sauvé sous `logmel_best-v3.ckpt`. Le NB 06 (et le NB 08) chargent
+  `logmel_best.ckpt`, c'est-à-dire **le modèle d'une exécution antérieure**.
+- **Conséquence.** Les analyses 24 h n'ont vraisemblablement pas été produites avec le modèle dont on
+  annonce le score.
+- **Correction.** Un dossier par exécution, et le chemin du modèle évalué écrit explicitement dans la
+  configuration.
+
+### D3. Résumé lu dans le mauvais journal ✅ — moyen
+Le résumé annonce « meilleure val_acc 0,899, époque 43 », mais le journal du checkpoint indique que la
+meilleure `val_acc` de **cette** exécution est 0,878 (époque 33), et qu'aucune époque de 34 à 43 ne l'a
+améliorée. Le résumé lit `logs/…/version_9/metrics.csv`, qui n'est donc pas le journal de l'exécution
+en cours. **Correction** : lire le journal de l'exécution courante.
+
+### D4. README en désaccord avec le code 📝 — faible
+README : environ 2 M de paramètres, fenêtre 2 s / pas 0,5 s, `n_fft = 2048`. Code : 767 722
+paramètres, fenêtre 5 s / pas 1 s, `n_fft = 1024`.
+
+---
 
 ## E. Inférence sur les enregistrements 24 h (NB 06)
 
-| # | Constat | Où | Impact |
-|---|---|---|---|
-| E1 | Les sous-fenêtres de 1 s (klaxon, sirène) sont complétées **à droite** jusqu'à 216 trames avec la valeur minimale, alors qu'à l'entraînement l'événement est **centré** dans des zéros. Entrée différente de l'entraînement. | NB 06 §2b | moyen |
-| E2 | Augmentation à l'inférence (décalage de hauteur, étirement) jamais utilisée à l'entraînement, pondérée 70/30 de façon arbitraire. | NB 06 §2b | moyen |
-| E3 | Seuils de confiance par classe (0,42 à 0,50) réglés à la main, sans validation. | NB 06 §0 | moyen |
-| E4 | La classe Tram est entraînée puis masquée à l'inférence (absente du site). Cohérent pour le site, mais le modèle a appris à répartir des probabilités sur une classe inutile. | NB 06 §0 | faible |
-| E5 | Les niveaux sont en dBFS (relatifs au micro, non calibrés), présentés comme des niveaux sonores. | NB 06 | faible (présentation) |
+### E1. Fenêtres de 1 s mal mises en forme ✅ — moyen
+Pour klaxon et sirène, des fenêtres de 1 s sont complétées **à droite** jusqu'à 216 trames avec la
+valeur minimale, alors qu'à l'entraînement le son est **centré** dans des zéros. Le modèle reçoit une
+entrée qu'il n'a jamais vue.
 
-## Hors périmètre de l'étape 1 (ajouts, pour plus tard)
-- Niveau sonore absolu en entrée (nécessite un micro calibré).
-- Autres représentations (PCEN), autres architectures.
-- Plusieurs étiquettes par fenêtre (véhicules simultanés).
+### E2. Augmentation à l'inférence non validée ✅ — moyen
+Décalage de hauteur (±2 demi-tons) et étirement (×0,9 / ×1,1) appliqués à moto et sirène, mélangés à
+70/30 : jamais utilisés à l'entraînement, jamais évalués.
+
+### E3. Seuils réglés à la main ✅ — moyen
+Seuils de 0,42 à 0,50 selon la classe, sans aucune mesure qui les justifie.
+
+### E4. Tram entraîné puis masqué ✅ — faible (choix à acter)
+Le modèle apprend 10 classes dont Tram (718 clips Melaudis), puis Tram est interdit à l'inférence car
+le site n'a pas de tram. Cohérent pour ce site, mais à décider explicitement.
+
+### E5. `strict=False` au chargement ✅ — moyen
+`load_from_checkpoint(..., strict=False)` ignore **sans prévenir** les poids qui ne correspondent pas :
+une couche mal nommée resterait aléatoire. **Correction** : `strict=True`.
+
+### E6. dBFS présentés comme des niveaux sonores ✅ — faible
+Les niveaux sont relatifs au micro (non calibré), pas des dB(A). À présenter comme tels.
+
+### E7. Fichiers juste après minuit 🔍 — faible
+`filename_to_abs_hour` suppose que le dossier `16h_00h` ne contient aucun fichier horodaté après
+minuit ; un fichier `00:00:xx` y serait placé au début de la journée. À vérifier sur les noms réels.
+
+---
+
+## Ce qui n'est pas une erreur (pour mémoire)
+
+- Spectrogramme rapporté à son propre maximum (`ref=np.max`) : choix volontaire (insensible au gain
+  du micro). On le garde (pas de niveau absolu à ce stade).
+- Plafond de 1 000 clips par classe, pondération des classes dans la perte, SpecAugment, architecture :
+  choix défendables, conservés.
+
+## Décisions à prendre avant de coder les corrections
+
+1. Découpage par **enregistrement** ou par **site** (A5).
+2. Fichiers Melaudis à **plusieurs véhicules** et **vélos** (B2, B3).
+3. **Format commun** des clips (B4).
+4. Sort des **rustines d'inférence** : fenêtres de 1 s, augmentation, seuils (E1 à E3).
