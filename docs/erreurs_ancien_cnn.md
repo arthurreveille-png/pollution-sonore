@@ -230,3 +230,38 @@ minuit ; un fichier `00:00:xx` y serait placé au début de la journée. À vér
 2. Fichiers Melaudis à **plusieurs véhicules** et **vélos** (B2, B3).
 3. **Format commun** des clips (B4).
 4. Sort des **rustines d'inférence** : fenêtres de 1 s, augmentation, seuils (E1 à E3).
+
+---
+
+## Corrections appliquées (code : `src/cnn/`)
+
+Décisions du 07/12 : découpage **par enregistrement** ; Melaudis **un seul véhicule**, vélos retirés ;
+entrée de **2 s sans silence ajouté** ; **astuces d'inférence retirées**.
+
+| # | Correction | Où |
+|---|---|---|
+| A1 | Identifiant de passage IDMT = nom sans micro ni canal : les deux micros restent du même côté | `sources.py`, `idmt()` |
+| A2 | Identifiant UrbanSound8K = `fsID` | `sources.py`, `us8k()` |
+| A3 | Fonds groupés par séance (IDMT) et par site + date + heure (Melaudis), clé à confirmer en étape 2 | `sources.py` |
+| A4 | Rangement train/val/test d'UrbanSound8K ignoré volontairement, redécoupage par `fsID` | `sources.py`, `us8k()` |
+| A1-A6 | Découpage 70/15/15 par enregistrement (`StratifiedGroupKFold`, strates classe + base), vérifié par une assertion **qui porte désormais sur les enregistrements** | `preparer.py`, `decouper()` |
+| B2, B3 | Seuls les fichiers Melaudis `1V-` sont gardés ; `NoV` → fond ; vélos retirés ; écarts comptés | `sources.py`, `melaudis_vehicules()` |
+| B4 | Les 2 s les plus fortes de chaque clip, **sans aucun silence** ; clips de plus de 50 ms trop courts écartés et comptés | `audio.py`, `fenetre_la_plus_forte()` |
+| B5 | Lecture tous formats (8 à 32 bits, flottant) ; fichiers illisibles comptés, jamais ignorés en silence. Audit complet en étape 2 | `audio.py`, `preparer.py` |
+| C1 | Moyenne et écart-type par bande mel (64 valeurs), sur l'entraînement | `preparer.py`, `modele.py` |
+| C2 | PCEN n'est plus calculé | — |
+| D1 | Arrêt anticipé et checkpoint sur `val_loss` | `entrainer.py` |
+| D2, D3 | Un dossier par exécution : modèle, normalisation, journal et résultats de **cette** exécution | `entrainer.py`, `inference.py` |
+| E1-E3 | Inférence = entraînement : fenêtres de 2 s, sans fenêtres de 1 s, sans augmentation, sans seuils manuels | `inference.py` |
+| E4 | Tram reste appris (données Melaudis) ; masquage optionnel et explicite (`--masquer-tram`) | `inference.py` |
+| E5 | Chargement `strict=True`. Il a d'ailleurs révélé une incohérence pendant les tests (poids des classes), corrigée | `modele.py`, `inference.py` |
+| E6 | Niveau nommé `niveau_max_dbfs_relatif` | `inference.py` |
+
+Restent pour l'étape 2, avec les vraies données : B5 (audit complet des formats), B6 (stéréo → mono),
+la clé exacte des fonds (A3) et E7 (heures après minuit, qui concerne l'analyse 24 h).
+
+**Validation.** Pipeline complet testé sur un jeu factice qui reproduit les pièges des vraies bases
+(`tests/donnees_factices.py`) : 0 passage IDMT et 0 `fsID` à cheval entre parties, formats 8/16/24 bits
+et flottant lus, vélos, multi-véhicules et clips trop courts écartés et comptés, entraînement,
+évaluation et inférence de bout en bout. Les scores sur ce jeu factice ne veulent rien dire : ce sont
+des sons synthétiques.

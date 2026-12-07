@@ -58,11 +58,32 @@ src/pi/                    code embarqué (Raspberry Pi)
 reference/ancien_groupe/   code d'origine, ne pas modifier
 ```
 
+## CNN corrigé : utilisation
+
+```bash
+pip install -r requirements.txt
+
+# 1. Préparation : inventaire, plafond, log-mel 2 s, découpage par enregistrement, normalisation
+python -m src.cnn.preparer --donnees data/brut --sortie data/prepare/cnn
+
+# 2. Entraînement + évaluation sur le test (un dossier par exécution dans runs/cnn/)
+python -m src.cnn.entrainer --prep data/prepare/cnn
+
+# 3. Analyse d'enregistrements continus -> événements
+python -m src.cnn.inference runs/cnn/<exécution> data/terrain/ --sortie evenements.csv
+
+# Test de bout en bout sur un faux jeu de données
+python tests/donnees_factices.py /tmp/faux && python -m src.cnn.preparer --donnees /tmp/faux --sortie /tmp/prep
+```
+
+`data/brut` reprend l'organisation de l'ancien groupe : `IDMT_Traffic/`, `MELAUDIS_Vehicles/`,
+`MELAUDIS_BG/`, `us8k_filtered/`.
+
 ## État
 
 | Étape | Statut |
 |---|---|
-| 1. Corriger l'ancien CNN | audit fait (docs/erreurs_ancien_cnn.md), corrections à coder |
+| 1. Corriger l'ancien CNN | corrections codées et testées sur données factices (src/cnn/) ; ré-entraînement à l'étape 2 |
 | 2. Données d'entraînement | à faire |
 | 3. Test terrain | à faire |
 | 4. Performances sur le Pi | à faire |

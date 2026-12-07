@@ -1,0 +1,56 @@
+"""Lecture audio et spectrogramme log-mel."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import librosa
+import numpy as np
+import soundfile as sf
+
+from . import config as C
+
+
+def charger(path: str | Path, sr: int = C.SR) -> np.ndarray:
+    """Fichier audio -> signal mono float32 à `sr` Hz.
+
+    soundfile lit WAV/FLAC quelle que soit la profondeur (8 à 32 bits, entier ou flottant) ;
+    librosa sert de secours pour les fichiers qu'il ne sait pas lire. Le format réel de chaque
+    base est audité à l'étape 2 (B5, B6).
+    """
+    try:
+        y, sr0 = sf.read(str(path), dtype='float32', always_2d=True)
+        y = y.mean(axis=1)                                    # stéréo -> mono (B6 : à vérifier)
+    except RuntimeError:
+        y, sr0 = librosa.load(str(path), sr=None, mono=True)
+    if sr0 != sr:
+        y = librosa.resample(y, orig_sr=sr0, target_sr=sr)
+    return y.astype(np.float32)
+
+
+def fenetre_la_plus_forte(y: np.ndarray, n: int = C.N_ECH) -> np.ndarray | None:
+    """Les `n` échantillons consécutifs les plus énergétiques, sans aucun silence ajouté (B4).
+
+    - Clip plus long : on garde la fenêtre de `n` échantillons d'énergie maximale.
+    - Clip plus court de moins de TOLERANCE_S (ex. 1,99998 s) : complété par quelques zéros.
+    - Clip nettement plus court : None (écarté plutôt que rempli de silence).
+    """
+    manque = n - len(y)
+    if manque > int(C.TOLERANCE_S * C.SR):
+        return None
+    if manque >= 0:
+        return np.pad(y, (0, manque))
+    e = np.concatenate([[0.0], np.cumsum(y.astype(np.float64) ** 2)])
+    debut = int(np.argmax(e[n:] - e[:-n]))
+    return y[debut:debut + n]
+
+
+def logmel(y: np.ndarray) -> np.ndarray:
+    """Log-mel en dB rapporté au maximum du clip (inchangé, sauf la durée) -> (64, 87)."""
+    S = librosa.feature.melspectrogram(y=y, sr=C.SR, n_fft=C.N_FFT, hop_length=C.HOP,
+                                       n_mels=C.N_MELS, fmin=C.FMIN, fmax=C.FMAX, power=2.0)
+    return librosa.power_to_db(S, ref=np.max, top_db=C.TOP_DB).astype(np.float32)
+
+
+def niveau_dbfs(y: np.ndarray) -> float:
+    """Niveau RMS en dBFS : RELATIF au micro, pas un niveau sonore en dB(A) (E6)."""
+    return float(20 * np.log10(np.sqrt(np.mean(y.astype(np.float64) ** 2)) + 1e-12))
