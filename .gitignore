@@ -1,0 +1,18 @@
+# Données et sorties lourdes
+data/*
+!data/README.md
+*.wav
+*.flac
+*.mp3
+*.npy
+*.npz
+checkpoints/
+logs/
+*.ckpt
+*.h5
+*.onnx
+*.tflite
+# Python / notebooks
+__pycache__/
+.ipynb_checkpoints/
+.venv/
