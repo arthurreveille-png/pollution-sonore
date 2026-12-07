@@ -29,7 +29,8 @@ Les étapes se font dans l'ordre. Une étape n'est commencée qu'une fois la pr�
 - Livrable : `data/` documenté, rapport d'audit des formats, deux modèles entraînés.
 
 ### Étape 3 : test sur des enregistrements de bord de route
-- Constituer un jeu de test terrain **étiqueté** (vidéo synchronisée ou annotation à l'écoute), jamais utilisé à l'entraînement.
+- Jeu de test terrain : les enregistrements faits par le groupe au bord de la route (en cours d'étiquetage).
+- **Ces données servent uniquement à l'évaluation finale.** Elles ne doivent servir ni à l'entraînement, ni au choix des seuils ou des hyperparamètres, ni à aucun réglage : tout cela se fait sur la validation des bases publiques. On ne les regarde qu'une fois les modèles figés.
 - Évaluer les deux modèles avec les mêmes métriques : rappel et précision par classe, F1 macro, matrice de confusion, comptage par rapport à la réalité.
 
 ### Étape 4 : Raspberry Pi, performances
