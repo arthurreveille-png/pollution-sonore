@@ -148,4 +148,9 @@ def inventaire(racine: Path) -> tuple[pd.DataFrame, Counter]:
             ecarts += e
         else:
             ecarts[f'{nom} : dossier absent'] += 1
+    if not morceaux:
+        raise FileNotFoundError(
+            f'Aucune base trouvée dans {racine} (attendu : IDMT_Traffic/, MELAUDIS_Vehicles/, MELAUDIS_BG/, '
+            f'UrbanSound8K/). Le téléchargement a-t-il réussi ? Contenu actuel : '
+            f'{sorted(p.name for p in racine.iterdir()) if racine.exists() else "dossier inexistant"}')
     return pd.concat(morceaux, ignore_index=True), ecarts
