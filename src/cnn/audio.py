@@ -34,14 +34,24 @@ def fenetre_la_plus_forte(y: np.ndarray, n: int = C.N_ECH) -> np.ndarray | None:
     - Clip plus court de moins de TOLERANCE_S (ex. 1,99998 s) : complété par quelques zéros.
     - Clip nettement plus court : None (écarté plutôt que rempli de silence).
     """
+    debut = debut_fenetre(y, n)
+    if debut is None:
+        return None
+    if len(y) <= n:
+        return np.pad(y, (0, n - len(y)))
+    return y[debut:debut + n]
+
+
+def debut_fenetre(y: np.ndarray, n: int = C.N_ECH, sr: int = C.SR) -> int | None:
+    """Indice de début de la fenêtre retenue par `fenetre_la_plus_forte` (0 si le clip est complété),
+    None si le clip est écarté. Sert aussi à découper EXACTEMENT le même passage pour YAMNet."""
     manque = n - len(y)
-    if manque > int(C.TOLERANCE_S * C.SR):
+    if manque > int(C.TOLERANCE_S * sr):
         return None
     if manque >= 0:
-        return np.pad(y, (0, manque))
+        return 0
     e = np.concatenate([[0.0], np.cumsum(y.astype(np.float64) ** 2)])
-    debut = int(np.argmax(e[n:] - e[:-n]))
-    return y[debut:debut + n]
+    return int(np.argmax(e[n:] - e[:-n]))
 
 
 def logmel(y: np.ndarray) -> np.ndarray:
