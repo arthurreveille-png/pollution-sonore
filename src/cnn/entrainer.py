@@ -82,7 +82,7 @@ def main(argv=None):
     ckpt = ModelCheckpoint(dirpath=run, filename='modele', monitor='val_loss', mode='min',   # D1
                            save_top_k=1, enable_version_counter=False)
     trainer = pl.Trainer(
-        max_epochs=args.epochs, accelerator='auto', deterministic=True, default_root_dir=run,
+        max_epochs=args.epochs, accelerator='auto', deterministic='warn',   # AdaptiveAvgPool2d n'a pas de version déterministe sur GPU default_root_dir=run,
         logger=CSVLogger(run, name='', version=''),                                       # D3
         callbacks=[EarlyStopping(monitor='val_loss', patience=C.PATIENCE_ARRET, mode='min'),
                    ckpt, LearningRateMonitor('epoch')])
