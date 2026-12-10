@@ -52,13 +52,25 @@ Précision terrain, coût de calcul et consommation sur le Pi, robustesse.
 docs/                      notes, audits, résultats (erreurs_ancien_cnn.md…)
 data/                      données (jamais versionnées, voir data/README.md)
 notebooks/                 notebooks du projet
+src/donnees/               téléchargement des bases, audit des formats
 src/cnn/                   code du CNN corrigé
 src/yamnet/                code de YAMNet modifié
 src/pi/                    code embarqué (Raspberry Pi)
 reference/ancien_groupe/   code d'origine, ne pas modifier
 ```
 
-## CNN corrigé : utilisation
+## Lancer le projet dans Google Colab
+
+1. `notebooks/01_donnees.ipynb` (sans GPU, ~1 h) : télécharge les trois bases depuis leurs sources
+   officielles, audite les formats, prépare les données du CNN. Résultats sur votre Drive :
+   `pollution-sonore/audit_donnees.json` et `pollution-sonore/prepare_cnn.tar`.
+2. `notebooks/02_entrainement_cnn.ipynb` (GPU, ~15 min) : entraîne et évalue le CNN corrigé, copie le
+   résultat dans `pollution-sonore/runs/cnn/<date>/` sur votre Drive.
+
+Pour ouvrir un notebook : colab.research.google.com → Fichier → Ouvrir un notebook → GitHub →
+`arthurreveille-png/pollution-sonore`.
+
+## CNN corrigé : utilisation en ligne de commande
 
 ```bash
 pip install -r requirements.txt
@@ -76,15 +88,16 @@ python -m src.cnn.inference runs/cnn/<exécution> data/terrain/ --sortie eveneme
 python tests/donnees_factices.py /tmp/faux && python -m src.cnn.preparer --donnees /tmp/faux --sortie /tmp/prep
 ```
 
-`data/brut` reprend l'organisation de l'ancien groupe : `IDMT_Traffic/`, `MELAUDIS_Vehicles/`,
-`MELAUDIS_BG/`, `us8k_filtered/`.
+`data/brut` contient `IDMT_Traffic/`, `MELAUDIS_Vehicles/`, `MELAUDIS_BG/` et `UrbanSound8K/`
+(version officielle ; l'ancien `us8k_filtered/` est aussi accepté). `python -m src.donnees.telecharger`
+les télécharge et les range, `python -m src.donnees.audit` audite leurs formats.
 
 ## État
 
 | Étape | Statut |
 |---|---|
 | 1. Corriger l'ancien CNN | corrections codées et testées sur données factices (src/cnn/) ; ré-entraînement à l'étape 2 |
-| 2. Données d'entraînement | à faire |
+| 2. Données d'entraînement | téléchargement, audit et préparation prêts (notebooks 01 et 02) ; à lancer dans Colab |
 | 3. Test terrain | à faire |
 | 4. Performances sur le Pi | à faire |
 | 5. Capteur autonome | à faire |

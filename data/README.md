@@ -9,13 +9,17 @@ data/
 │   ├── IDMT_Traffic/
 │   ├── MELAUDIS_BG/
 │   ├── MELAUDIS_Vehicles/
-│   └── UrbanSound8K/
+│   └── UrbanSound8K/     version officielle, 5 classes utiles extraites
 ├── terrain/              enregistrements du capteur + annotations
 └── prepare/              fichiers générés (segments, caractéristiques, découpage)
 ```
 
-| Base | Classes utiles | Où l'obtenir |
-|---|---|---|
-| IDMT-Traffic | Car, MC, Bus, Truck, BG | Fraunhofer IDMT (téléchargement public) |
-| Melaudis | Car, MC, Bus, Truck, Tram, BG | auprès des auteurs |
-| UrbanSound8K | Horn, Dog, Construction, Siren | téléchargement public |
+| Base | Classes utiles | Source officielle | Taille | Licence |
+|---|---|---|---|---|
+| IDMT-Traffic | Car, MC, Bus, Truck, BG | https://zenodo.org/records/7551553 | 9,7 Go | CC BY-NC-ND 4.0 |
+| Melaudis | Car, MC, Bus, Truck, Tram, BG | Figshare, article 27115870 | — | CC BY 4.0 |
+| UrbanSound8K | Horn, Dog, Construction (drilling + jackhammer), Siren | https://zenodo.org/record/1203745 | 6,0 Go | CC BY-NC 3.0 |
+
+Téléchargement et rangement automatiques : `python -m src.donnees.telecharger` (ou le notebook
+`notebooks/01_donnees.ipynb`). Les licences interdisent de redistribuer ces fichiers : ils ne vont
+jamais dans le dépôt.

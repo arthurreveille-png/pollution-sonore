@@ -109,11 +109,39 @@ def us8k(dossier: Path) -> tuple[pd.DataFrame, Counter]:
     return pd.DataFrame(lignes, columns=COLONNES), ecarts
 
 
+# ── UrbanSound8K (base officielle, telle que téléchargée sur Zenodo) ─────────────
+# UrbanSound8K/metadata/UrbanSound8K.csv + audio/fold1..10/*.wav
+# Correspondance avec les classes de l'ancien groupe (comptages identiques à son us8k_filtered :
+# Horn 429, Dog 1000, Siren 929, Construction 2000 = 1000 drilling + 1000 jackhammer).
+US8K_CLASSES = {'car_horn': 'Horn', 'dog_bark': 'Dog', 'drilling': 'Construction',
+                'jackhammer': 'Construction', 'siren': 'Siren'}
+
+
+def us8k_brut(dossier: Path) -> tuple[pd.DataFrame, Counter]:
+    ecarts, lignes = Counter(), []
+    meta = pd.read_csv(dossier / 'metadata' / 'UrbanSound8K.csv')
+    for r in meta.to_dict('records'):
+        label = US8K_CLASSES.get(r['class'])
+        if label is None:
+            continue                                       # 5 autres classes : hors périmètre
+        p = dossier / 'audio' / f"fold{r['fold']}" / r['slice_file_name']
+        if not p.exists():
+            ecarts['US8K : fichier absent'] += 1
+            continue
+        # A2 : groupe = enregistrement Freesound d'origine (fsID, donné par les métadonnées)
+        lignes.append((str(p), label, 'US8K', f"US8K_{r['fsID']}", 'freesound'))
+    return pd.DataFrame(lignes, columns=COLONNES), ecarts
+
+
 def inventaire(racine: Path) -> tuple[pd.DataFrame, Counter]:
-    """Toutes les bases présentes sous `racine` (organisation de l'ancien groupe)."""
+    """Toutes les bases présentes sous `racine`.
+
+    UrbanSound8K est lu dans sa version officielle (`UrbanSound8K/`) si elle est là, sinon dans le
+    sous-ensemble préparé par l'ancien groupe (`us8k_filtered/`)."""
     morceaux, ecarts = [], Counter()
+    us = ('UrbanSound8K', us8k_brut) if (racine / 'UrbanSound8K').exists() else ('us8k_filtered', us8k)
     for nom, f in [('IDMT_Traffic', idmt), ('MELAUDIS_Vehicles', melaudis_vehicules),
-                   ('MELAUDIS_BG', melaudis_fond), ('us8k_filtered', us8k)]:
+                   ('MELAUDIS_BG', melaudis_fond), us]:
         if (racine / nom).exists():
             df, e = f(racine / nom)
             morceaux.append(df)
