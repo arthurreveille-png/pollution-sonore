@@ -13,7 +13,7 @@ Résultat (organisation lue par src/cnn/sources.py) :
   brut/MELAUDIS_Vehicles/<site>/*.wav
   brut/MELAUDIS_BG/*.wav
 
-Les téléchargements reprennent là où ils s'étaient arrêtés (wget -c) et sont contrôlés par MD5.
+Les téléchargements reprennent là où ils s'étaient arrêtés, réessaient si le serveur limite (429, 5xx), essaient plusieurs adresses Zenodo et sont contrôlés par MD5.
 Avec --supprimer-archives, chaque archive est supprimée dès qu'elle est extraite (pic de disque ~25 Go).
 """
 from __future__ import annotations
@@ -22,16 +22,22 @@ import argparse
 import hashlib
 import json
 import shutil
-import subprocess
 import tarfile
+import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
 
-IDMT = ('https://zenodo.org/records/7551553/files/IDMT_Traffic.zip?download=1',
-        'IDMT_Traffic.zip', '7ca2311ca32203aec5074a5fe933e343')
-US8K = ('https://zenodo.org/record/1203745/files/UrbanSound8K.tar.gz?download=1',
-        'UrbanSound8K.tar.gz', '9aa69802bbf37fb986f71ec1483a196e')
+def _zenodo(record: str, nom: str) -> list[str]:
+    """Plusieurs adresses officielles du même fichier Zenodo, essayées dans l'ordre."""
+    return [f'https://zenodo.org/records/{record}/files/{nom}?download=1',
+            f'https://zenodo.org/api/records/{record}/files/{nom}/content',
+            f'https://zenodo.org/record/{record}/files/{nom}']
+
+
+IDMT = (_zenodo('7551553', 'IDMT_Traffic.zip'), 'IDMT_Traffic.zip', '7ca2311ca32203aec5074a5fe933e343')
+US8K = (_zenodo('1203745', 'UrbanSound8K.tar.gz'), 'UrbanSound8K.tar.gz', '9aa69802bbf37fb986f71ec1483a196e')
 MELAUDIS_API = 'https://api.figshare.com/v2/articles/27115870'
 
 # Classes UrbanSound8K gardées (identifiant de classe dans le nom fsID-classID-occ-slice.wav)
@@ -47,22 +53,72 @@ def md5(chemin: Path, bloc: int = 1 << 24) -> str:
     return h.hexdigest()
 
 
-def telecharger(url: str, dest: Path, md5_attendu: str | None = None):
-    """wget -c (reprise possible), puis contrôle MD5. Un fichier déjà complet n'est pas retéléchargé."""
+def _une_tentative(url: str, dest: Path) -> None:
+    """Télécharge `url` dans `dest`, en reprenant un fichier partiel si le serveur le permet."""
+    deja = dest.stat().st_size if dest.exists() else 0
+    req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (pollution-sonore, projet étudiant)'})
+    if deja:
+        req.add_header('Range', f'bytes={deja}-')
+    try:
+        r = urllib.request.urlopen(req, timeout=120)
+    except urllib.error.HTTPError as e:
+        if e.code == 416 and deja:                       # rien à reprendre : fichier déjà complet
+            return
+        raise
+    with r:
+        mode = 'ab' if (deja and r.status == 206) else 'wb'   # 200 = le serveur repart du début
+        total = r.headers.get('Content-Length')
+        total = int(total) + (deja if mode == 'ab' else 0) if total else None
+        fait, prochain = (deja if mode == 'ab' else 0), 0
+        with open(dest, mode) as f:
+            while bloc := r.read(1 << 22):
+                f.write(bloc)
+                fait += len(bloc)
+                if fait >= prochain:
+                    print(f'  {fait / 1e9:.1f} Go' + (f' / {total / 1e9:.1f} Go' if total else ''), flush=True)
+                    prochain = fait + 500_000_000
+    if total and fait < total:                           # connexion coupée : on garde le partiel et on reprend
+        raise ConnectionError(f'transfert interrompu à {fait / 1e9:.2f} Go sur {total / 1e9:.2f} Go')
+
+
+def telecharger(urls: str | list[str], dest: Path, md5_attendu: str | None = None, essais: int = 5):
+    """Télécharge avec reprise, nouvelles tentatives et contrôle MD5.
+
+    Pour chaque adresse : jusqu'à `essais` tentatives ; attente croissante si le serveur limite (429)
+    ou est en difficulté (5xx) ; adresse suivante si refus définitif (403, 404). Le code HTTP est
+    toujours affiché, pour savoir ce qui bloque."""
+    urls = [urls] if isinstance(urls, str) else urls
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists() and md5_attendu and md5(dest) == md5_attendu:
         print(f'déjà présent et intègre : {dest.name}')
         return dest
-    print(f'téléchargement : {dest.name}', flush=True)
-    subprocess.run(['wget', '-c', '-q', '--show-progress', '--progress=dot:giga',
-                    '--user-agent=Mozilla/5.0', '-O', str(dest), url], check=True)
-    if md5_attendu:
-        obtenu = md5(dest)
-        if obtenu != md5_attendu:
-            raise RuntimeError(f'{dest.name} : MD5 {obtenu} au lieu de {md5_attendu}. '
-                               f'Supprimez le fichier et relancez.')
-        print(f'  MD5 vérifié : {dest.name}')
-    return dest
+    erreurs = []
+    for url in urls:
+        for k in range(essais):
+            print(f'téléchargement : {dest.name} (adresse {urls.index(url) + 1}/{len(urls)}, essai {k + 1})', flush=True)
+            try:
+                _une_tentative(url, dest)
+            except urllib.error.HTTPError as e:
+                erreurs.append(f'HTTP {e.code} {e.reason} <- {url}')
+                print(f'  refus du serveur : HTTP {e.code} {e.reason}', flush=True)
+                if e.code == 429 or e.code >= 500:
+                    attente = int(e.headers.get('Retry-After') or 0) or 30 * 2 ** k
+                    print(f'  nouvel essai dans {attente} s', flush=True)
+                    time.sleep(attente)
+                    continue
+                break                                       # 403, 404… : adresse suivante
+            except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
+                erreurs.append(f'{type(e).__name__}: {e} <- {url}')
+                print(f'  coupure réseau ({e}) : reprise dans 20 s', flush=True)
+                time.sleep(20)
+                continue
+            if not md5_attendu or md5(dest) == md5_attendu:
+                if md5_attendu:
+                    print(f'  MD5 vérifié : {dest.name}')
+                return dest
+            print('  fichier corrompu (MD5 différent) : suppression et nouvel essai', flush=True)
+            dest.unlink()
+    raise RuntimeError(f'Impossible de télécharger {dest.name}. Erreurs :\n  ' + '\n  '.join(erreurs[-6:]))
 
 
 def trouver(racine: Path, nom: str, dossier: bool = True) -> Path:
