@@ -265,3 +265,23 @@ la clé exacte des fonds (A3) et E7 (heures après minuit, qui concerne l'analys
 et flottant lus, vélos, multi-véhicules et clips trop courts écartés et comptés, entraînement,
 évaluation et inférence de bout en bout. Les scores sur ce jeu factice ne veulent rien dire : ce sont
 des sons synthétiques.
+
+---
+
+## Résultats de l'audit des données (11/12) et décisions
+
+Audit complet des 41 324 fichiers (`src/donnees/audit.py`, `src/donnees/inspecter.py`).
+
+| # | Constat sur les vraies données | Décision |
+|---|---|---|
+| A1 | **Confirmé** : 4 645 passages IDMT sur 4 717 (98,5 %) existent en deux exemplaires (micros ME et SE) | groupe = passage (déjà en place) |
+| A3 | **Confirmé et plus grave que prévu** : les fonds Melaudis sont des fenêtres de 2 s tous les 1 s d'enregistrements continus (`BG_<site>_<date>_<début>_<position>_<voies>`) : deux fichiers voisins partagent 1 s de son | groupe = site + date + heure de début de l'enregistrement |
+| B1 | Les fonds Melaudis sont rangés dans un sous-dossier (`_BG_Final/`) : le code les cherchait à la racine et **les aurait tous ignorés** | lecture récursive |
+| B5 | IDMT : 48 kHz, stéréo, flottant 32 bits. Melaudis : 48 kHz, 16 bits, stéréo (véhicules) et mono (fonds). UrbanSound8K : 9 fréquences (11 à 192 kHz), 6 encodages dont 2 ADPCM, mono et stéréo. 0 fichier illisible | lecture tous formats (en place) |
+| B6 | **Confirmé** : les deux canaux d'IDMT et de Melaudis viennent de micros décalés d'environ 0,4 ms (corrélation 0,16 et 0,30). Leur moyenne crée des annulations vers 1,1-1,3 kHz : -3,6 et -4,4 dB dans les médiums, au-delà des -3 dB de deux signaux indépendants. UrbanSound8K : effet négligeable (-0,5 à -0,8 dB) | **premier canal** pour tous les fichiers ; c'est aussi la situation du capteur, qui n'a qu'un micro |
+| B7 (nouveau) | **3 141 fichiers Melaudis (23 %) étaient ignorés sans le savoir** : des moteurs au ralenti à un feu, sans passage (`…_NoV_…_Idling_…`), dont le nom n'a pas le préfixe `NV-` attendu. Ce sont aussi des fenêtres de 2 s tous les 1 s | **classe fond sonore** (décision du 11/12) ; groupe = séquence continue (clips distants de moins de 2 s) |
+| B3 | Il n'existe aucun fichier `0V-NoV` : les 222 « fonds » Melaudis de l'ancien groupe étaient **tous des vélos** | vélos retirés (décision du 07/12) |
+| B4 | Clips UrbanSound8K de moins de 2 s : klaxon 191/429 (45 %), chien 246/1 000 (25 %), perceuse 12 %, marteau-piqueur 10 %, sirène 3 % | **écartés** (décision du 11/12) : il reste 238 klaxons et 754 aboiements |
+
+Les passages Melaudis sont eux aussi regroupés par séquence (deux passages à moins de 2 s
+d'intervalle partagent du son).

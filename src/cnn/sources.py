@@ -50,43 +50,71 @@ def idmt(dossier: Path) -> tuple[pd.DataFrame, Counter]:
 
 
 # ── Melaudis, véhicules ──────────────────────────────────────────────────────────
-# 2024-02-09_13-0-1.8-Fitzroy1_FF_1V-Car_2Lanes_LR_stereo.wav   (nombre de véhicules + type(s))
+# Final_Veh/<site>/2023-08-04_12-6-33.0-Swanston7_FF_1V-MC_L1_1Lane_LR_stereo.wav   (passage)
+# Final_Veh/<site>/2024-01-16_12-19-21.0-Nicholson2_TJN_NoV_L2_2Lanes_Idling_stereo.wav (ralenti)
 MEL_RE = re.compile(r'(\d+)V-([A-Za-z]+)')
 MEL_TYPES = {'Car': 'Car', 'Truck': 'Truck', 'Bus': 'Bus', 'MC': 'MC', 'Tram': 'Tram'}
+MEL_HEURE = re.compile(r'^(\d{4}-\d{2}-\d{2})_(\d+)-(\d+)-([\d.]+)-')   # date_h-m-s.s- en tête du nom
+
+
+def sequences(df: pd.DataFrame, prefixe: str, ecart_max_s: float = 2.0) -> pd.Series:
+    """Groupe = suite de clips d'un même site et d'un même jour qui se suivent à moins de `ecart_max_s`.
+
+    Les clips de 2 s distants de moins de 2 s partagent du son (Melaudis découpe le ralenti avec un
+    pas de 1 s) : ils doivent rester du même côté du découpage (A3)."""
+    groupe = pd.Series(index=df.index, dtype=object)
+    for (site, jour), g in df.groupby(['site', 'jour']):
+        g = g.sort_values('t_s')
+        num = (g['t_s'].diff() > ecart_max_s).cumsum()
+        groupe[g.index] = [f'{prefixe}_{site}_{jour}_{k}' for k in num]
+    return groupe
 
 
 def melaudis_vehicules(dossier: Path) -> tuple[pd.DataFrame, Counter]:
     ecarts, lignes = Counter(), []
     for p in sorted(dossier.rglob('*.wav')):
-        m = MEL_RE.search(p.name)
-        if not m:
-            ecarts['Melaudis : nom non reconnu'] += 1
-            continue
-        n, brut = int(m.group(1)), m.group(2)
-        if brut == 'NoV':                                  # aucun véhicule -> fond sonore (B3)
+        if '_NoV_' in p.name and 'Idling' in p.name:       # ralenti au feu, aucun passage (décision du 11/12)
             label = 'BG'
-        elif brut == 'Bic':                                # vélos retirés (B3, décision du 07/12)
-            ecarts['Melaudis : vélo (retiré)'] += 1
-            continue
-        elif n == 1 and brut in MEL_TYPES:                 # B2 : un seul véhicule, type sans ambiguïté
-            label = MEL_TYPES[brut]
-        else:                                              # B2 : plusieurs véhicules -> retiré
-            ecarts['Melaudis : plusieurs véhicules (retiré)'] += 1
-            continue
-        # Chaque fichier est un passage distinct (stéréo dans un seul fichier)
-        lignes.append((str(p), label, 'MelVeh', f'MelVeh_{p.stem}', p.parent.name))
-    return pd.DataFrame(lignes, columns=COLONNES), ecarts
+        else:
+            m = MEL_RE.search(p.name)
+            if not m:
+                ecarts['Melaudis : nom non reconnu'] += 1
+                continue
+            n, brut = int(m.group(1)), m.group(2)
+            if brut == 'NoV':                              # aucun véhicule -> fond sonore (B3)
+                label = 'BG'
+            elif brut == 'Bic':                            # vélos retirés (B3, décision du 07/12)
+                ecarts['Melaudis : vélo (retiré)'] += 1
+                continue
+            elif n == 1 and brut in MEL_TYPES:             # B2 : un seul véhicule, type sans ambiguïté
+                label = MEL_TYPES[brut]
+            else:                                          # B2 : plusieurs véhicules -> retiré
+                ecarts['Melaudis : plusieurs véhicules (retiré)'] += 1
+                continue
+        h = MEL_HEURE.match(p.name)
+        if h:
+            jour, t_s = h.group(1), int(h.group(2)) * 3600 + int(h.group(3)) * 60 + float(h.group(4))
+        else:
+            jour, t_s = p.stem, 0.0                        # horodatage illisible : groupe à part
+            ecarts['Melaudis : horodatage non reconnu (groupé seul)'] += 1
+        lignes.append((str(p), label, 'MelVeh', None, p.parent.name, jour, t_s))
+    df = pd.DataFrame(lignes, columns=COLONNES + ['jour', 't_s'])
+    if len(df):
+        df['groupe'] = sequences(df, 'MelVeh')
+    return df[COLONNES], ecarts
 
 
 # ── Melaudis, fonds sonores ──────────────────────────────────────────────────────
-# BG_Fitzroy1_2024-02-09_13-0-4.0.wav : fenêtres de 2 s découpées dans un enregistrement continu
+# _BG_Final/BG_Rathdowne2_2023-10-11_14-41-3.7_2455.5_3Lanes.wav
+#   site, date, heure de DÉBUT de l'enregistrement continu, position (s) dans cet enregistrement.
+#   Fenêtres de 2 s tous les 1 s : un enregistrement = un groupe (A3).
 def melaudis_fond(dossier: Path) -> tuple[pd.DataFrame, Counter]:
     ecarts, lignes = Counter(), []
-    for p in sorted(dossier.glob('*.wav')):
+    for p in sorted(dossier.rglob('*.wav')):               # les fichiers sont dans un sous-dossier
         parts = p.stem.split('_')
-        if len(parts) >= 4:
-            site, date, heure = parts[1], parts[2], parts[3].split('-')[0]
-            groupe = f'MelBG_{site}_{date}_{heure}h'       # A3 : même site, même date, même heure
+        if len(parts) >= 5 and parts[0] == 'BG':
+            site = re.sub(r'[^a-z0-9]', '', parts[1].lower())   # « swanston9 », « Swanston-9 » -> swanston9
+            groupe = f'MelBG_{site}_{parts[2]}_{parts[3]}'
         else:
             site, groupe = '?', f'MelBG_{p.stem}'
             ecarts['Melaudis fond : nom non reconnu (groupé seul)'] += 1

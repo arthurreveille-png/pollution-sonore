@@ -19,9 +19,13 @@ def charger(path: str | Path, sr: int = C.SR) -> np.ndarray:
     """
     try:
         y, sr0 = sf.read(str(path), dtype='float32', always_2d=True)
-        y = y.mean(axis=1)                                    # stéréo -> mono (B6 : à vérifier)
+        # B6 : premier canal, pas la moyenne. L'audit (11/12) montre que les deux micros d'IDMT et de
+        # Melaudis sont décalés d'environ 0,4 ms : leur moyenne crée des annulations vers 1,1-1,3 kHz
+        # (-3,6 à -4,4 dB dans les médiums). Le capteur de terrain n'a d'ailleurs qu'un micro.
+        y = y[:, 0]
     except RuntimeError:
-        y, sr0 = librosa.load(str(path), sr=None, mono=True)
+        y, sr0 = librosa.load(str(path), sr=None, mono=False)
+        y = y[0] if y.ndim == 2 else y
     if sr0 != sr:
         y = librosa.resample(y, orig_sr=sr0, target_sr=sr)
     return y.astype(np.float32)

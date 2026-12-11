@@ -45,20 +45,28 @@ def main(racine, n=30):
             sf.write(R / 'IDMT_Traffic/audio' / noms[-1], son('BG', 2.0, 48000, 2), 48000)
     (R / 'IDMT_Traffic/annotation/idmt_traffic_all.txt').write_text('\n'.join(noms))
 
-    # Melaudis véhicules : stéréo 48 kHz, ~2 s (dont 1,99998 s), multi-véhicules et vélos
+    # Melaudis véhicules (structure réelle) : Final_Veh/<site>/, passages, multi-véhicules, vélos,
+    # et séquences de ralenti au feu (fenêtres de 2 s tous les 1 s, nom sans préfixe « NV- »)
     for i in range(n):
-        d = R / 'MELAUDIS_Vehicles' / f'SW_0{i % 3}'
+        site, nom_site = [('SW_02', 'Swanston2'), ('Nich2', 'Nicholson2'), ('Rath4-5m', 'Rathdowne4')][i % 3]
+        d = R / 'MELAUDIS_Vehicles' / 'Final_Veh' / site
         d.mkdir(parents=True, exist_ok=True)
-        for etiquette, c in [('1V-Car', 'Car'), ('1V-Tram', 'Tram'), ('1V-Truck', 'Truck'), ('1V-Bus', 'Bus'),
-                             ('1V-MC', 'MC'), ('0V-NoV', 'BG'), ('1V-Bic', 'Bic'), ('2V-CarTruck', 'Car')]:
+        for j, (etiquette, c) in enumerate([('1V-Car', 'Car'), ('1V-Tram', 'Tram'), ('1V-Truck', 'Truck'),
+                                            ('1V-Bus', 'Bus'), ('1V-MC', 'MC'), ('1V-Bic', 'Bic'), ('2V-CarCar', 'Car')]):
             duree = 1.99998 if i % 4 == 0 else 2.0
-            sf.write(d / f'2023-08-04_12-{i}-33.0-Swanston{i % 3}_FF_{etiquette}_L1_1Lane_LR_stereo.wav',
+            sf.write(d / f'2023-08-04_{10 + i % 5}-{j * 7}-{i}.0-{nom_site}_FF_{etiquette}_L1_1Lane_LR_stereo.wav',
                      son(c, duree, 48000, 2), 48000)
+        for k in range(4):                                  # séquence de ralenti : 4 fenêtres à 1 s d'écart
+            sf.write(d / f'2024-01-16_{12 + i % 5}-19-{20 + k}.0-{nom_site}_TJN_NoV_L1_2Lanes_Idling_stereo.wav',
+                     son('BG', 2.0, 48000, 2), 48000)
 
-    # Melaudis fonds : fenêtres de 2 s, mono 48 kHz, plusieurs par enregistrement (même heure)
-    (R / 'MELAUDIS_BG').mkdir(parents=True, exist_ok=True)
-    for i in range(n * 2):
-        sf.write(R / 'MELAUDIS_BG' / f'BG_Fitzroy{i % 2}_2024-02-09_{13 + i % 4}-{i}-4.0.wav', son('BG', 2.0, 48000), 48000)
+    # Melaudis fonds (structure réelle) : _BG_Final/BG_<site>_<date>_<début>_<position>_<voies>.wav
+    (R / 'MELAUDIS_BG' / '_BG_Final').mkdir(parents=True, exist_ok=True)
+    for i in range(n):
+        site = ['Rathdowne2', 'swanston9', 'Swanston-9', 'Lygon1'][i % 4]
+        for k in range(3):                                  # 3 fenêtres consécutives d'un même enregistrement
+            sf.write(R / 'MELAUDIS_BG' / '_BG_Final' / f'BG_{site}_2023-10-{11 + i % 3}_14-{i}-3.7_{2455.5 + k}_3Lanes.wav',
+                     son('BG', 2.0, 48000), 48000)
 
     # UrbanSound8K filtré : formats hétérogènes, plusieurs extraits par fsID, durées 1,4 à 4 s
     formats = [(44100, 2, 'PCM_24'), (48000, 1, 'PCM_16'), (22050, 1, 'PCM_U8'), (96000, 2, 'FLOAT')]

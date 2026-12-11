@@ -111,7 +111,7 @@ def noms_melaudis(veh: Path, bg: Path) -> dict:
         motifs[f'{m.group(1)}V-{m.group(2)}' if m else 'non reconnu'] += 1
     groupes = Counter()
     exemples = []
-    for p in bg.glob('*.wav'):
+    for p in bg.rglob('*.wav'):
         parts = p.stem.split('_')
         groupes[f'{parts[1]}_{parts[2]}_{parts[3].split("-")[0]}h' if len(parts) >= 4 else p.stem] += 1
         if len(exemples) < 5:
