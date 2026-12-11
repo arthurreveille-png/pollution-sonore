@@ -6,3 +6,6 @@ soundfile
 librosa
 torch
 pytorch-lightning
+
+# YAMNet modifié (src/yamnet) : lecture des poids de Google
+h5py

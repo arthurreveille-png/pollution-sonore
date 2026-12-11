@@ -92,6 +92,20 @@ python tests/donnees_factices.py /tmp/faux && python -m src.cnn.preparer --donne
 (version officielle ; l'ancien `us8k_filtered/` est aussi accepté). `python -m src.donnees.telecharger`
 les télécharge et les range, `python -m src.donnees.audit` audite leurs formats.
 
+## YAMNet modifié : utilisation
+
+YAMNet (Google) est réécrit en PyTorch avec ses poids d'origine (TensorFlow n'utilise plus les cartes
+NVIDIA sous Windows). L'équivalence avec la version de Google est vérifiée par
+`tests/test_yamnet_portage.py` (écart de 3·10⁻⁷ sur les sorties). Modifications : bande 50-7 800 Hz,
+fenêtre STFT 64 ms, 2 s d'un coup, spectrogramme ramené à son maximum, 10 classes.
+
+```bash
+# Audio 16 kHz : mêmes clips, même passage de 2 s, même découpage que le CNN
+python -m src.yamnet.preparer_audio --cnn data/prepare/cnn --sortie data/prepare/yamnet_audio_16k.npz
+# Entraînement en 2 phases et évaluation (poids de Google téléchargés automatiquement)
+python -m src.yamnet.entrainer --audio data/prepare/yamnet_audio_16k.npz
+```
+
 ## État
 
 | Étape | Statut |
