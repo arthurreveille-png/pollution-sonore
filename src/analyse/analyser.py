@@ -92,10 +92,20 @@ class DeuxModeles:
 def analyser_fichiers(fichiers, modeles: DeuxModeles, pas_s: float = 1.0, lot: int = 256):
     lignes, P_cnn, P_yam, couverture = [], [], [], []
     t_suivant = None
+    illisibles = []
     for k, f in enumerate(fichiers):
-        info = sf.info(str(f))
+        try:
+            info = sf.info(str(f))
+            y, sr = sf.read(str(f), dtype='float32', always_2d=True)
+        except Exception as e:                  # fichier coupé ou corrompu : signalé, pas bloquant
+            illisibles.append(f.name)
+            print(f'  [{k + 1}/{len(fichiers)}] {f.name} : ILLISIBLE, ignoré ({type(e).__name__})', flush=True)
+            continue
+        if info.duration < C.DUREE_S:
+            illisibles.append(f.name)
+            print(f'  [{k + 1}/{len(fichiers)}] {f.name} : trop court ({info.duration:.1f} s), ignoré', flush=True)
+            continue
         debut = horodatage(f) or t_suivant or datetime(2000, 1, 1)
-        y, sr = sf.read(str(f), dtype='float32', always_2d=True)
         y = y[:, 0]                                                   # premier canal (B6)
         y22 = librosa.resample(y, orig_sr=sr, target_sr=C.SR)
         y16 = librosa.resample(y, orig_sr=sr, target_sr=YF.SR)
@@ -114,7 +124,8 @@ def analyser_fichiers(fichiers, modeles: DeuxModeles, pas_s: float = 1.0, lot: i
     cov = pd.DataFrame(couverture, columns=['debut', 'duree_s'])
     minutes = cov.groupby(cov['debut'].dt.floor('h'))['duree_s'].sum() / 60
     minutes.index.name = 'heure'
-    return df, np.concatenate(P_cnn).astype(np.float32), np.concatenate(P_yam).astype(np.float32), minutes.rename('minutes_enregistrees')
+    return (df, np.concatenate(P_cnn).astype(np.float32), np.concatenate(P_yam).astype(np.float32),
+            minutes.rename('minutes_enregistrees'), illisibles)
 
 
 def classes(P: np.ndarray, masquer_tram: bool):
@@ -194,7 +205,7 @@ def main(argv=None):
                key=lambda f: (horodatage(f) or datetime.max, f.name))
     sans_heure = sum(horodatage(f) is None for f in fichiers)
     print(f'{len(fichiers)} fichiers ({sans_heure} sans heure dans le nom : placés à la suite du précédent) | calcul sur {device}')
-    df, P_cnn, P_yam, minutes_h = analyser_fichiers(fichiers, DeuxModeles(args.cnn, args.yamnet, device), args.pas)
+    df, P_cnn, P_yam, minutes_h, illisibles = analyser_fichiers(fichiers, DeuxModeles(args.cnn, args.yamnet, device), args.pas)
     np.savez_compressed(args.sortie / 'probas_cnn.npz', p=P_cnn.astype(np.float16), classes=CLASSES)
     np.savez_compressed(args.sortie / 'probas_yamnet.npz', p=P_yam.astype(np.float16), classes=CLASSES)
 
@@ -203,7 +214,7 @@ def main(argv=None):
     df['heure_ronde'] = df['heure'].dt.floor('h')
     df.to_csv(args.sortie / 'fenetres.csv', index=False)
 
-    horaires, resume = {}, {'fichiers': len(fichiers), 'fenetres': int(len(df)),
+    horaires, resume = {}, {'fichiers': len(fichiers), 'fichiers_ignores': illisibles, 'fenetres': int(len(df)),
                             'duree_h': round(len(df) * args.pas / 3600, 2),
                             'debut': str(df['heure'].min()), 'fin': str(df['heure'].max()),
                             'tram_masque': args.masquer_tram, 'modeles': {}}
