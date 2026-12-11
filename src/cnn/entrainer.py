@@ -8,6 +8,7 @@ Chaque exécution écrit dans son propre dossier runs/cnn/AAAA-MM-JJ_HHMMSS/ (D2
     journal.csv           journal de CETTE exécution
     resultats.json        exactitude, F1 macro, rapport par classe sur le test
     confusion.csv         matrice de confusion du test
+    predictions_test.csv  prédictions clip par clip (analyse : python -m src.cnn.evaluer)
     config.json           paramètres utilisés
 """
 from __future__ import annotations
@@ -36,7 +37,9 @@ def jeux(prep: Path, manifest: pd.DataFrame, norm, workers: int):
         d = manifest[manifest.split == split]
         ds = SpectroDataset([prep / f for f in d['logmel']], d['label_idx'],
                             norm['moyenne'], norm['ecart_type'], augmenter)
-        return DataLoader(ds, batch_size=C.BATCH, shuffle=augmenter, num_workers=workers)
+        # persistent_workers : sous Windows, évite de relancer les processus de chargement à chaque époque
+        return DataLoader(ds, batch_size=C.BATCH, shuffle=augmenter, num_workers=workers,
+                          persistent_workers=workers > 0)
     return charge('train', True), charge('val', False), charge('test', False)
 
 
@@ -107,6 +110,9 @@ def main(argv=None):
                  index=[f'vrai_{c}' for c in noms], columns=noms).to_csv(run / 'confusion.csv')
     if (run / 'metrics.csv').exists():
         (run / 'metrics.csv').rename(run / 'journal.csv')
+
+    from .evaluer import predire as predictions_detaillees
+    predictions_detaillees(run, args.prep, 'test').drop(columns=['logmel']).to_csv(run / 'predictions_test.csv', index=False)
 
     print(classification_report(vrais, preds, labels=presents, target_names=noms, digits=3, zero_division=0))
     print(f"Exactitude test : {resultats['exactitude_test']:.1%} | F1 macro : {resultats['f1_macro_test']:.3f}")
