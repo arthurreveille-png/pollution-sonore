@@ -42,8 +42,23 @@ NOMS_FR = {'BG': 'Fond sonore', 'MC': 'Deux-roues', 'Car': 'Voiture', 'Bus': 'Bu
 HEURE_RE = re.compile(r'(20\d{2})[-_]?(\d{2})[-_]?(\d{2})[_T\- ]?(\d{2})[-_:hH]?(\d{2})[-_:mM]?(\d{2})')
 
 
+CORRESPONDANCE: dict[str, datetime] = {}
+
+
+def charger_correspondance(csv: Path):
+    """Table « Fichier ; HeureReelle » : l'horloge d'un capteur peut être fausse (mairie : décalage de
+    188 jours). L'heure réelle de la table prime sur celle du nom."""
+    t = pd.read_csv(csv, sep=None, engine='python', encoding='utf-8-sig')
+    col_f = next(c for c in t.columns if c.lower().startswith('fichier'))
+    col_h = next(c for c in t.columns if 'heure' in c.lower())
+    CORRESPONDANCE.update({Path(f).name: pd.Timestamp(h).to_pydatetime() for f, h in zip(t[col_f], t[col_h])})
+    print(f'Correspondance des heures : {len(CORRESPONDANCE)} fichiers ({csv.name})')
+
+
 def horodatage(f: Path) -> datetime | None:
-    """Date et heure de début lues dans le nom (ex. bruit_20260526_175204.wav), sinon None."""
+    """Heure réelle de début : table de correspondance, sinon nom (ex. bruit_20260526_175204.wav), sinon None."""
+    if f.name in CORRESPONDANCE:
+        return CORRESPONDANCE[f.name]
     m = HEURE_RE.search(f.stem)
     if not m:
         return None
@@ -75,7 +90,7 @@ class DeuxModeles:
 
 
 def analyser_fichiers(fichiers, modeles: DeuxModeles, pas_s: float = 1.0, lot: int = 256):
-    lignes, P_cnn, P_yam = [], [], []
+    lignes, P_cnn, P_yam, couverture = [], [], [], []
     t_suivant = None
     for k, f in enumerate(fichiers):
         info = sf.info(str(f))
@@ -92,10 +107,14 @@ def analyser_fichiers(fichiers, modeles: DeuxModeles, pas_s: float = 1.0, lot: i
             for dd, nv in zip(d, niv):
                 lignes.append((f.name, debut + timedelta(seconds=float(dd)), float(dd), nv))
         t_suivant = debut + timedelta(seconds=info.duration)
+        couverture.append((debut, info.duration))
         print(f'  [{k + 1}/{len(fichiers)}] {f.name} : {len(debuts)} fenêtres ({info.duration / 60:.0f} min, '
               f'début {debut:%d/%m %H:%M:%S})', flush=True)
     df = pd.DataFrame(lignes, columns=['fichier', 'heure', 'debut_dans_fichier_s', 'niveau_dbfs_relatif'])
-    return df, np.concatenate(P_cnn).astype(np.float32), np.concatenate(P_yam).astype(np.float32)
+    cov = pd.DataFrame(couverture, columns=['debut', 'duree_s'])
+    minutes = cov.groupby(cov['debut'].dt.floor('h'))['duree_s'].sum() / 60
+    minutes.index.name = 'heure'
+    return df, np.concatenate(P_cnn).astype(np.float32), np.concatenate(P_yam).astype(np.float32), minutes.rename('minutes_enregistrees')
 
 
 def classes(P: np.ndarray, masquer_tram: bool):
@@ -132,11 +151,11 @@ def graphiques(df, horaires, niv_h, accord, sortie: Path):
     couleurs = dict(zip([c for c in CLASSES if c != 'BG'],
                         ['#4C78A8', '#F58518', '#54A24B', '#E45756', '#72B7B2', '#EECA3B', '#B279A2', '#FF9DA6', '#9D755D']))
     for nom, h in horaires.items():
-        ev = h.pivot_table(index='heure', columns='classe', values='evenements', fill_value=0)
+        ev = h.pivot_table(index='heure', columns='classe', values='evenements_par_heure', fill_value=0)
         ev = ev[[c for c in couleurs if c in ev.columns]]
         ax = ev.plot.bar(stacked=True, figsize=(12, 4), color=[couleurs[c] for c in ev.columns], width=0.85)
         ax.set_xticklabels([t.strftime('%d/%m %Hh') for t in ev.index], rotation=60, fontsize=7)
-        ax.set_ylabel("événements par heure"); ax.set_xlabel('')
+        ax.set_ylabel("événements par heure\n(ramenés à 60 min enregistrées)", fontsize=8); ax.set_xlabel('')
         ax.set_title(f'{nom} : événements détectés par heure')
         ax.legend([NOMS_FR[c] for c in ev.columns], ncol=5, fontsize=8, frameon=False)
         plt.tight_layout(); plt.savefig(sortie / f'activite_horaire_{nom.lower()}.png', dpi=150); plt.close()
@@ -163,7 +182,10 @@ def main(argv=None):
     a.add_argument('--sortie', type=Path, default=Path('rapports/analyse'))
     a.add_argument('--pas', type=float, default=1.0, help='secondes entre deux fenêtres (défaut 1)')
     a.add_argument('--masquer-tram', action='store_true', help='site sans tram : classe Tram interdite')
+    a.add_argument('--correspondance', type=Path, help='table Fichier ; HeureReelle (horloge du capteur fausse)')
     args = a.parse_args(argv)
+    if args.correspondance:
+        charger_correspondance(args.correspondance)
     args.sortie.mkdir(parents=True, exist_ok=True)
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
 
@@ -172,7 +194,7 @@ def main(argv=None):
                key=lambda f: (horodatage(f) or datetime.max, f.name))
     sans_heure = sum(horodatage(f) is None for f in fichiers)
     print(f'{len(fichiers)} fichiers ({sans_heure} sans heure dans le nom : placés à la suite du précédent) | calcul sur {device}')
-    df, P_cnn, P_yam = analyser_fichiers(fichiers, DeuxModeles(args.cnn, args.yamnet, device), args.pas)
+    df, P_cnn, P_yam, minutes_h = analyser_fichiers(fichiers, DeuxModeles(args.cnn, args.yamnet, device), args.pas)
     np.savez_compressed(args.sortie / 'probas_cnn.npz', p=P_cnn.astype(np.float16), classes=CLASSES)
     np.savez_compressed(args.sortie / 'probas_yamnet.npz', p=P_yam.astype(np.float16), classes=CLASSES)
 
@@ -193,6 +215,9 @@ def main(argv=None):
         presence = df.groupby(['heure_ronde', col]).size().rename('minutes_presence') * args.pas / 60
         presence.index.names = ['heure', 'classe']
         h = pd.concat([nb, presence], axis=1).fillna(0).reset_index()
+        h = h.merge(minutes_h.reset_index(), on='heure', how='left')
+        # comptage ramené à une heure complète d'enregistrement (1re et dernière heures incomplètes)
+        h['evenements_par_heure'] = (h['evenements'] * 60 / h['minutes_enregistrees']).round(1)
         h.to_csv(args.sortie / f'horaire_{nom.lower()}.csv', index=False)
         horaires[nom] = h
         resume['modeles'][nom] = {
@@ -203,10 +228,11 @@ def main(argv=None):
     niv = df.groupby('heure_ronde')['niveau_dbfs_relatif']
     niv_h = pd.DataFrame({'niveau_energetique': niv.apply(niveau_energetique),
                           'p10': niv.quantile(0.1), 'p50': niv.quantile(0.5), 'p90': niv.quantile(0.9)}).reset_index()
-    niv_h = niv_h.rename(columns={'heure_ronde': 'heure'})
+    niv_h = niv_h.rename(columns={'heure_ronde': 'heure'}).merge(minutes_h.reset_index(), on='heure', how='left')
     niv_h.to_csv(args.sortie / 'niveaux_horaires.csv', index=False)
     accord = pd.crosstab(df['cnn'], df['yamnet']).reindex(index=CLASSES, columns=CLASSES, fill_value=0)
     accord.to_csv(args.sortie / 'accord.csv')
+    resume['minutes_enregistrees_par_heure'] = {str(k): round(v, 1) for k, v in minutes_h.items()}
     resume['accord_global'] = round(float((df['cnn'] == df['yamnet']).mean()), 4)
     resume['accord_hors_fond'] = round(float((df['cnn'] == df['yamnet'])[(df['cnn'] != 'BG') | (df['yamnet'] != 'BG')].mean()), 4)
     json.dump(resume, open(args.sortie / 'resume.json', 'w'), indent=2, ensure_ascii=False, default=str)
