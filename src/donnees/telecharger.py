@@ -21,7 +21,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import re
 import shutil
+import subprocess
 import tarfile
 import time
 import urllib.error
@@ -121,14 +124,20 @@ def telecharger(urls: str | list[str], dest: Path, md5_attendu: str | None = Non
     raise RuntimeError(f'Impossible de télécharger {dest.name}. Erreurs :\n  ' + '\n  '.join(erreurs[-6:]))
 
 
+def cle(nom: str) -> str:
+    """Nom normalisé : « MELAUDIS_ BG », « Melaudis-BG » et « _archive_MELAUDIS_BG » -> « melaudisbg »."""
+    return re.sub(r'[^a-z0-9]', '', nom.lower().removeprefix('_archive_'))
+
+
 def trouver(racine: Path, nom: str, dossier: bool = True) -> Path:
-    """Premier dossier (ou fichier) appelé `nom` sous `racine`, quelle que soit la profondeur.
+    """Premier dossier (ou fichier) dont le nom normalisé est celui de `nom`, à n'importe quelle profondeur.
     Un dossier qui ne contient qu'un sous-dossier du même nom (archive « emballée ») est traversé."""
-    for p in sorted(racine.rglob(nom), key=lambda p: len(p.parts)):
+    k = cle(nom)
+    for p in sorted((q for q in racine.rglob('*') if cle(q.name) == k), key=lambda p: len(p.parts)):
         if p.is_dir() == dossier:
             while dossier and not any(p.glob('*.wav')):
                 sous = [q for q in p.iterdir() if q.is_dir()]
-                if len(sous) == 1 and sous[0].name == nom:
+                if len(sous) == 1 and cle(sous[0].name) == k:
                     p = sous[0]
                 else:
                     break
@@ -195,13 +204,59 @@ def fichiers_melaudis() -> list[dict]:
              'taille': f.get('size')} for f in art['files']]
 
 
+def outils_rar() -> list[list[str]]:
+    """Commandes capables d'extraire un RAR, par ordre de préférence :
+    tar de Windows 10/11 (bsdtar), bsdtar sous Linux/macOS, 7-Zip, unrar."""
+    cmds = []
+    for t in ('tar', 'bsdtar'):
+        exe = shutil.which(t)
+        if exe:
+            v = subprocess.run([exe, '--version'], capture_output=True, text=True).stdout
+            if 'bsdtar' in v or 'libarchive' in v:            # le tar GNU de Linux ne lit pas le RAR
+                cmds.append([exe, '-xf', '{archive}', '-C', '{cible}'])
+    for exe in (shutil.which('7z'), shutil.which('7za'), r'C:\Program Files\7-Zip\7z.exe',
+                r'C:\Program Files (x86)\7-Zip\7z.exe'):
+        if exe and Path(exe).exists():
+            cmds.append([exe, 'x', '-y', '-o{cible}', '{archive}'])
+    if shutil.which('unrar'):
+        cmds.append([shutil.which('unrar'), 'x', '-o+', '{archive}', '{cible}' + os.sep])
+    return cmds
+
+
+def est_rar(archive: Path) -> bool:
+    """Extension .rar ou signature « Rar! » en tête de fichier (seuls les 4 premiers octets sont lus)."""
+    with open(archive, 'rb') as f:
+        return archive.suffix.lower() == '.rar' or f.read(4) == b'Rar!'
+
+
+def extraire_rar(archive: Path, cible: Path):
+    cible.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, LANG='C.UTF-8', LC_ALL='C.UTF-8')    # noms de fichiers non ASCII (Linux)
+    erreurs = []
+    for modele in outils_rar():
+        cmd = [m.replace('{archive}', str(archive)).replace('{cible}', str(cible)) for m in modele]
+        r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        if r.returncode == 0 and any(cible.rglob('*')):
+            print(f'  extrait avec {Path(cmd[0]).name}')
+            return
+        erreurs.append(f'{Path(cmd[0]).name} : {(r.stderr or r.stdout).strip()[-300:]}')
+        shutil.rmtree(cible, ignore_errors=True)
+        cible.mkdir(parents=True)
+    raise RuntimeError(
+        f'Impossible d\'extraire {archive.name} (archive RAR).\n'
+        + ('  ' + '\n  '.join(erreurs) + '\n' if erreurs else '  Aucun outil RAR trouvé.\n')
+        + '  Installez 7-Zip (Windows : « winget install 7zip.7zip »), puis relancez avec --bases melaudis.')
+
+
 def ranger_melaudis(archives: list[Path], brut: Path, tmp: Path):
     """Extrait toutes les archives Figshare, puis repère MELAUDIS_BG et MELAUDIS_Vehicles."""
     zone = tmp / 'melaudis'
     for a in archives:
         print(f'extraction {a.name}…', flush=True)
         cible = zone / f'_archive_{a.stem}'               # préfixe : ne pas confondre avec MELAUDIS_BG/
-        if zipfile.is_zipfile(a):
+        if est_rar(a):
+            extraire_rar(a, cible)
+        elif zipfile.is_zipfile(a):
             with zipfile.ZipFile(a) as z:
                 z.extractall(cible)
         elif tarfile.is_tarfile(a):
