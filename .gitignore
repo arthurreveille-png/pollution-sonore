@@ -16,3 +16,6 @@ logs/
 __pycache__/
 .ipynb_checkpoints/
 .venv/
+
+# Rapports générés (gros fichiers de fenêtres)
+rapports/
